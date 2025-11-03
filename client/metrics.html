@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Museum Metrics Dashboard</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <script src="https://cdn.plot.ly/plotly-2.26.1.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 0;
+            background: #0f172a;
+            color: #e2e8f0;
+        }
+        header {
+            padding: 1.5rem 2rem;
+            background: #1e293b;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        header a {
+            color: #38bdf8;
+            text-decoration: none;
+        }
+        main {
+            padding: 2rem;
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+            gap: 2rem;
+        }
+        .card {
+            background: #1e293b;
+            border-radius: 12px;
+            padding: 1.5rem;
+            box-shadow: 0 10px 30px rgba(15, 23, 42, 0.4);
+        }
+        .card h2 {
+            margin-top: 0;
+            font-size: 1.2rem;
+            letter-spacing: 0.02em;
+        }
+        #meta {
+            display: flex;
+            gap: 1.5rem;
+            font-size: 0.9rem;
+            opacity: 0.8;
+        }
+        .chart {
+            width: 100%;
+            height: 360px;
+        }
+        @media (max-width: 600px) {
+            main {
+                padding: 1rem;
+            }
+            .card {
+                padding: 1rem;
+            }
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <div>
+            <h1 style="margin:0;font-size:1.6rem;">Visitor Analytics Dashboard</h1>
+            <div id="meta">
+                <span id="visitor-count">Active visitors: 0</span>
+                <span id="last-updated">Last updated: —</span>
+            </div>
+        </div>
+        <a href="index.html">← Back to Museum</a>
+    </header>
+    <main>
+        <section class="card">
+            <h2>Top Concepts By Interaction</h2>
+            <div id="tags-chart" class="chart"></div>
+        </section>
+        <section class="card">
+            <h2>Dwell Time Heatmap (seconds)</h2>
+            <div id="dwell-chart" class="chart"></div>
+        </section>
+        <section class="card">
+            <h2>Most Viewed Paintings</h2>
+            <div id="paintings-chart" class="chart"></div>
+        </section>
+    </main>
+
+    <script>
+        const TAG_LIMIT = 12;
+        let tagsInitialised = false;
+        let dwellInitialised = false;
+        let paintingInitialised = false;
+
+        function reshapeDwellData(roomStats) {
+            const size = 5; // rooms 0-4 in both directions
+            const matrix = Array.from({length: size}, () => Array(size).fill(0));
+            roomStats.forEach(({room, seconds}) => {
+                const [iStr, jStr] = room.split("-");
+                const i = parseInt(iStr, 10);
+                const j = parseInt(jStr, 10);
+                if (!Number.isNaN(i) && !Number.isNaN(j) && i >= 0 && i < size && j >= 0 && j < size) {
+                    matrix[j][i] = seconds;
+                }
+            });
+            return matrix;
+        }
+
+        function formatTimestamp(date) {
+            return date.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
+        }
+
+        const DEFAULT_API_PORT = "5000";
+
+        function detectApiBase() {
+            if (window.__MUSEE_API_BASE__) {
+                return window.__MUSEE_API_BASE__;
+            }
+            if (window.location && window.location.protocol.startsWith("http")) {
+                const protocol = window.location.protocol;
+                const hostname = window.location.hostname || "127.0.0.1";
+                let port = window.location.port;
+                if (!port) {
+                    port = DEFAULT_API_PORT;
+                } else if (port === "8080") {
+                    port = DEFAULT_API_PORT;
+                }
+                return `${protocol}//${hostname}:${port}`;
+            }
+            return `http://127.0.0.1:${DEFAULT_API_PORT}`;
+        }
+
+        const API_BASE = detectApiBase();
+
+        async function fetchMetrics() {
+            const response = await fetch(`${API_BASE}/metrics`);
+            if (!response.ok) {
+                throw new Error("Unable to load metrics");
+            }
+            return response.json();
+        }
+
+        function renderTags(tags) {
+            const topTags = tags.slice(0, TAG_LIMIT);
+            const names = topTags.map(entry => entry[0]);
+            const counts = topTags.map(entry => entry[1]);
+            const data = [{
+                x: counts,
+                y: names,
+                type: "bar",
+                orientation: "h",
+                marker: {color: "#38bdf8"}
+            }];
+            const layout = {
+                margin: {l: 120, r: 30, t: 10, b: 40},
+                paper_bgcolor: "rgba(0,0,0,0)",
+                plot_bgcolor: "rgba(0,0,0,0)",
+                font: {color: "#e2e8f0"}
+            };
+            if (tagsInitialised) {
+                Plotly.react("tags-chart", data, layout, {displayModeBar: false});
+            } else {
+                Plotly.newPlot("tags-chart", data, layout, {displayModeBar: false});
+                tagsInitialised = true;
+            }
+        }
+
+        function renderDwell(rooms) {
+            const matrix = reshapeDwellData(rooms);
+            const data = [{
+                z: matrix,
+                type: "heatmap",
+                colorscale: "Blues",
+                hoverongaps: false
+            }];
+            const layout = {
+                xaxis: {title: "Room X", dtick: 1, tick0: 0},
+                yaxis: {title: "Room Z", dtick: 1, tick0: 0},
+                margin: {l: 60, r: 10, t: 30, b: 50},
+                paper_bgcolor: "rgba(0,0,0,0)",
+                plot_bgcolor: "rgba(0,0,0,0)",
+                font: {color: "#e2e8f0"}
+            };
+            if (dwellInitialised) {
+                Plotly.react("dwell-chart", data, layout, {displayModeBar: false});
+            } else {
+                Plotly.newPlot("dwell-chart", data, layout, {displayModeBar: false});
+                dwellInitialised = true;
+            }
+        }
+
+        function renderPaintings(paintings) {
+            const topPaintings = paintings.slice(0, 10);
+            const names = topPaintings.map(entry => entry[0]);
+            const counts = topPaintings.map(entry => entry[1]);
+            const data = [{
+                x: names,
+                y: counts,
+                type: "bar",
+                marker: {color: "#f97316"}
+            }];
+            const layout = {
+                margin: {l: 40, r: 10, t: 10, b: 80},
+                paper_bgcolor: "rgba(0,0,0,0)",
+                plot_bgcolor: "rgba(0,0,0,0)",
+                font: {color: "#e2e8f0"}
+            };
+            if (paintingInitialised) {
+                Plotly.react("paintings-chart", data, layout, {displayModeBar: false});
+            } else {
+                Plotly.newPlot("paintings-chart", data, layout, {displayModeBar: false});
+                paintingInitialised = true;
+            }
+        }
+
+        async function updateDashboard() {
+            try {
+                const metrics = await fetchMetrics();
+                renderTags(metrics.tags || []);
+                renderDwell(metrics.rooms || []);
+                renderPaintings(metrics.paintings || []);
+                document.getElementById("visitor-count").textContent = "Active visitors: " + (metrics.activeVisitors || 0);
+                document.getElementById("last-updated").textContent = "Last updated: " + formatTimestamp(new Date());
+            } catch (error) {
+                console.error(error);
+            }
+        }
+
+        updateDashboard();
+        setInterval(updateDashboard, 5000);
+    </script>
+</body>
+</html>
